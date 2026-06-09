@@ -1,0 +1,47 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, coverage and profiling outputs
+*.test
+*.out
+*.coverprofile
+*.cov
+*.prof
+
+# Go workspace files
+/bin/
+
+# Dependency directories (remove the comment if vendoring dependencies)
+/vendor/
+
+# OS generated files
+.DS_Store
+.Trashes
+
+# IDE/editor directories and files
+.vscode/
+.idea/
+*.swp
+*~
+*.tmp
+
+# Logs
+*.log
+
+# Go build cache
+go-build.log
+
+# Temporary files from editor tooling
+*.orig
+*.rej
+
+# Runtime files
+*.pid
+*.seed
+
+# pn532-go specific
+pn532-go
