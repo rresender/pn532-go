@@ -12,8 +12,9 @@ type Reader struct {
 }
 
 type Tag struct {
-	UID    []byte `json:"-"`
-	UIDHex string `json:"uid"`
+	TargetNumber byte   `json:"target_number,omitempty"`
+	UID          []byte `json:"-"`
+	UIDHex       string `json:"uid"`
 }
 
 type Info struct {
@@ -53,6 +54,18 @@ func (r *Reader) Info() (Info, error) {
 	}, nil
 }
 
+func (r *Reader) Authenticate(targetNumber byte, block byte, keyType byte, key []byte, uid []byte) error {
+	return r.device.AuthenticateBlock(targetNumber, block, keyType, key, uid)
+}
+
+func (r *Reader) ReadBlock(targetNumber byte, block byte) ([]byte, error) {
+	return r.device.ReadBlock(targetNumber, block)
+}
+
+func (r *Reader) WriteBlock(targetNumber byte, block byte, data []byte) error {
+	return r.device.WriteBlock(targetNumber, block, data)
+}
+
 func (r *Reader) Scan() ([]Tag, error) {
 	targets, err := r.device.Scan()
 	if err != nil {
@@ -62,8 +75,9 @@ func (r *Reader) Scan() ([]Tag, error) {
 	tags := make([]Tag, 0, len(targets))
 	for _, target := range targets {
 		tags = append(tags, Tag{
-			UID:    append([]byte(nil), target.UID...),
-			UIDHex: hex.EncodeToString(target.UID),
+			TargetNumber: target.Number,
+			UID:          append([]byte(nil), target.UID...),
+			UIDHex:       hex.EncodeToString(target.UID),
 		})
 	}
 	return tags, nil

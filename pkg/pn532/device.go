@@ -96,6 +96,64 @@ func (d *Device) Scan() ([]Target, error) {
 	return ParseInListPassiveTargetResponse(payload)
 }
 
+func (d *Device) AuthenticateBlock(targetNumber byte, block byte, keyType byte, key []byte, uid []byte) error {
+	if len(key) != 6 {
+		return fmt.Errorf("mifare authentication requires 6 key bytes")
+	}
+	if len(uid) == 0 {
+		return fmt.Errorf("mifare authentication requires tag UID")
+	}
+
+	payload := append([]byte{targetNumber, keyType, block}, key...)
+	payload = append(payload, uid...)
+
+	frame, err := d.SendCommand(CommandInDataExchange, payload...)
+	if err != nil {
+		return err
+	}
+
+	responsePayload, err := ResponsePayload(frame, CommandInDataExchange)
+	if err != nil {
+		return err
+	}
+
+	_, err = ParseMifareStatusPayload(responsePayload)
+	return err
+}
+
+func (d *Device) ReadBlock(targetNumber byte, block byte) ([]byte, error) {
+	frame, err := d.SendCommand(CommandInDataExchange, targetNumber, MifareCommandRead, block)
+	if err != nil {
+		return nil, err
+	}
+
+	payload, err := ResponsePayload(frame, CommandInDataExchange)
+	if err != nil {
+		return nil, err
+	}
+
+	return ParseMifareStatusPayload(payload)
+}
+
+func (d *Device) WriteBlock(targetNumber byte, block byte, data []byte) error {
+	if len(data) != MifareBlockSize {
+		return fmt.Errorf("mifare write requires %d bytes", MifareBlockSize)
+	}
+
+	frame, err := d.SendCommand(CommandInDataExchange, append([]byte{targetNumber, MifareCommandWrite, block}, data...)...)
+	if err != nil {
+		return err
+	}
+
+	payload, err := ResponsePayload(frame, CommandInDataExchange)
+	if err != nil {
+		return err
+	}
+
+	_, err = ParseMifareStatusPayload(payload)
+	return err
+}
+
 func (d *Device) SendCommand(command byte, payload ...byte) (Frame, error) {
 	if err := d.transport.Write(BuildFrame(command, payload...)); err != nil {
 		return Frame{}, err

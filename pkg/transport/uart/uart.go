@@ -2,6 +2,7 @@ package uart
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"go.bug.st/serial"
@@ -27,7 +28,7 @@ func OpenWithBaud(path string, baudRate int) (*Transport, error) {
 
 	port, err := serial.Open(path, mode)
 	if err != nil {
-		return nil, fmt.Errorf("open uart %q: %w", path, err)
+		return nil, fmt.Errorf("open uart %q: %w%s", path, err, availablePortsHint())
 	}
 
 	if err := port.SetReadTimeout(500 * time.Millisecond); err != nil {
@@ -36,6 +37,14 @@ func OpenWithBaud(path string, baudRate int) (*Transport, error) {
 	}
 
 	return &Transport{port: port}, nil
+}
+
+func availablePortsHint() string {
+	ports, err := serial.GetPortsList()
+	if err != nil || len(ports) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; available serial ports: %s", strings.Join(ports, ", "))
 }
 
 func (t *Transport) Write(data []byte) error {

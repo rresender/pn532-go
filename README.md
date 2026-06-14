@@ -12,6 +12,7 @@ NFC toolkit for PN532-based readers, with a reusable Go SDK and a debugging-orie
 - UID extraction.
 - One-shot and continuous scan modes.
 - Optional JSON output.
+- High-level MIFARE helpers for authentication, block reads, and block writes.
 
 ## CLI
 
@@ -20,6 +21,10 @@ go run ./cmd/pn532-go info /dev/ttyUSB0
 go run ./cmd/pn532-go scan /dev/ttyUSB0
 go run ./cmd/pn532-go scan /dev/ttyUSB0 --json
 go run ./cmd/pn532-go scan /dev/ttyUSB0 --watch
+
+go run ./cmd/pn532-go auth /dev/ttyUSB0 4 A ffffffffffff
+go run ./cmd/pn532-go read /dev/ttyUSB0 4        # auto-detect first tag
+go run ./cmd/pn532-go write /dev/ttyUSB0 0 4 00112233445566778899aabbccddeeff
 ```
 
 On macOS, the serial device often looks like `/dev/tty.usbserial-*`.
@@ -36,6 +41,19 @@ defer reader.Close()
 tags, err := reader.Scan()
 if err != nil {
 	panic(err)
+}
+
+if len(tags) > 0 {
+	if err := reader.Authenticate(tags[0].TargetNumber, 0x04, pn532.MifareCommandAuthenticateKeyA, []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}); err != nil {
+		panic(err)
+	}
+
+	block, err := reader.ReadBlock(tags[0].TargetNumber, 0x04)
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Printf("block 4: %x\n", block)
 }
 ```
 
