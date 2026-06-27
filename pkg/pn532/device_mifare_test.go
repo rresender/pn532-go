@@ -15,6 +15,99 @@ func responseFrameFor(data []byte) []byte {
 	return frame
 }
 
+// TestNestedAuthAttackPattern simulates the core loop of the mfoc attack tool.
+//
+// The attack exploits two weaknesses in MIFARE Classic:
+//  1. Crypto1 is a 48-bit proprietary cipher — its state can be brute-forced.
+//  2. When you authenticate a second sector while a Crypto1 session is already
+//     open, the card encrypts its nonce (nt2) with the current keystream.
+//     An attacker who knows the first key can recover the keystream, decrypt nt2,
+//     and use it to dramatically reduce the search space for the second key.
+//
+// This test simulates the brute-force loop itself (not the crypto math).
+// Real mfoc collects ~50-200 encrypted nonces from nested auths and runs
+// algebraic attacks — here we just show the command sequence.
+//
+// Setup:
+//   Sector 0 → Key A = FFFFFFFFFFFF  (still factory default — known)
+//   Sector 1 → Key A = D3F7D3F7D3F7  (changed — unknown, we want to find it)
+func TestNestedAuthAttackPattern(t *testing.T) {
+	uid      := []byte{0xde, 0xad, 0xbe, 0xef}
+	knownKey := []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff} // sector 0 key A (known)
+
+	// Candidates mfoc would try. In reality mfoc derives a small set of candidates
+	// from the leaked keystream — it doesn't iterate all 2^48 possibilities blindly.
+	candidates := [][]byte{
+		{0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // wrong
+		{0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5}, // wrong (common NFC key)
+		{0xd3, 0xf7, 0xd3, 0xf7, 0xd3, 0xf7}, // correct (NFC Forum MAD key)
+	}
+
+	authOK   := responseFrameFor([]byte{pn532ToHost, CommandInDataExchange + 1, 0x00})
+	authFail := responseFrameFor([]byte{pn532ToHost, CommandInDataExchange + 1, 0x27})
+
+	withACK := func(frame []byte) []byte {
+		return append(append([]byte(nil), ackFrame...), frame...)
+	}
+
+	// Two SendCommands per candidate attempt:
+	//   [0] re-auth sector 0 → always OK (session reopen)
+	//   [1] nested auth sector 1 with candidate → OK only on the 3rd try
+	transport := &fakeTransport{
+		reads: [][]byte{
+			withACK(authOK),   // attempt 1: sector 0 open       → OK
+			withACK(authFail), // attempt 1: sector 1, 000000...  → FAIL 0x27
+			withACK(authOK),   // attempt 2: sector 0 reopen      → OK
+			withACK(authFail), // attempt 2: sector 1, a0a1a2...  → FAIL 0x27
+			withACK(authOK),   // attempt 3: sector 0 reopen      → OK
+			withACK(authOK),   // attempt 3: sector 1, d3f7d3...  → SUCCESS
+		},
+	}
+	device := New(transport)
+
+	var foundKey []byte
+	for _, candidate := range candidates {
+		// Re-auth sector 0 on every iteration to reopen the Crypto1 session.
+		// This is the "nested" in nested auth: sector 1 auth happens while
+		// the sector 0 session is still active, so the card's nonce is
+		// encrypted with the current keystream — leaking information.
+		//
+		// Sector 0 trailer = block 3  (sector * 4 + 3)
+		if err := device.AuthenticateBlock(0x01, 0x03, MifareCommandAuthenticateKeyA, knownKey, uid); err != nil {
+			t.Fatalf("known sector auth failed: %v", err)
+		}
+
+		// Sector 1 trailer = block 7. Status 0x27 = wrong key, try next candidate.
+		if err := device.AuthenticateBlock(0x01, 0x07, MifareCommandAuthenticateKeyA, candidate, uid); err == nil {
+			foundKey = candidate
+			break
+		}
+	}
+
+	want := []byte{0xd3, 0xf7, 0xd3, 0xf7, 0xd3, 0xf7}
+	if !bytes.Equal(foundKey, want) {
+		t.Fatalf("found key = % x, want % x", foundKey, want)
+	}
+
+	// 6 commands total: 2 per candidate (re-auth known + probe unknown)
+	if got := len(transport.writes); got != 6 {
+		t.Fatalf("command count = %d, want 6", got)
+	}
+
+	// Every even write must be the sector 0 re-auth with the known key.
+	// This is what mfoc does on each iteration to reopen the cipher session.
+	wantKnownAuth := BuildFrame(CommandInDataExchange,
+		0x01, MifareCommandAuthenticateKeyA, 0x03, // sector 0 trailer
+		0xff, 0xff, 0xff, 0xff, 0xff, 0xff,        // known Key A
+		0xde, 0xad, 0xbe, 0xef,                    // UID
+	)
+	for i := 0; i < 6; i += 2 {
+		if !bytes.Equal(transport.writes[i], wantKnownAuth) {
+			t.Fatalf("write[%d] (known-sector re-auth):\n got  % x\n want % x", i, transport.writes[i], wantKnownAuth)
+		}
+	}
+}
+
 func TestDeviceReadBlockReturnsPayload(t *testing.T) {
 	transport := &fakeTransport{
 		reads: [][]byte{
