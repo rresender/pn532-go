@@ -77,13 +77,7 @@ func (d *Device) SetPassiveActivationRetries(maxRetries byte) error {
 }
 
 func (d *Device) Scan() ([]Target, error) {
-	previousTimeout := d.timeout
-	d.timeout = 10 * time.Second
-	defer func() {
-		d.timeout = previousTimeout
-	}()
-
-	frame, err := d.SendCommand(CommandInListPassiveTarget, 0x01, 0x00)
+	frame, err := d.sendCommandWithTimeout(CommandInListPassiveTarget, 10*time.Second, 0x01, 0x00)
 	if err != nil {
 		return nil, err
 	}
@@ -104,8 +98,13 @@ func (d *Device) AuthenticateBlock(targetNumber byte, block byte, keyType byte, 
 		return fmt.Errorf("mifare authentication requires tag UID")
 	}
 
+	// MIFARE auth expects exactly 4 UID bytes regardless of the card's actual UID length
+	uid4 := uid
+	if len(uid4) > 4 {
+		uid4 = uid4[:4]
+	}
 	payload := append([]byte{targetNumber, keyType, block}, key...)
-	payload = append(payload, uid...)
+	payload = append(payload, uid4...)
 
 	frame, err := d.SendCommand(CommandInDataExchange, payload...)
 	if err != nil {
@@ -155,11 +154,15 @@ func (d *Device) WriteBlock(targetNumber byte, block byte, data []byte) error {
 }
 
 func (d *Device) SendCommand(command byte, payload ...byte) (Frame, error) {
+	return d.sendCommandWithTimeout(command, d.timeout, payload...)
+}
+
+func (d *Device) sendCommandWithTimeout(command byte, timeout time.Duration, payload ...byte) (Frame, error) {
 	if err := d.transport.Write(BuildFrame(command, payload...)); err != nil {
 		return Frame{}, err
 	}
 
-	deadline := time.Now().Add(d.timeout)
+	deadline := time.Now().Add(timeout)
 	receivedACK := false
 	var buf []byte
 
