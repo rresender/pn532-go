@@ -44,4 +44,4 @@ go-build.log
 *.seed
 
 # pn532-go specific
-pn532-go
+/pn532-go
